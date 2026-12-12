@@ -434,42 +434,62 @@ end:
     self.mutableChannels = [NSMutableArray<CSChannel *> array];
 }
 
+// spice-gtk's coroutine state is process-wide, so the session must only be
+// used on the SPICE thread once it is running.
+- (void)runOnSpiceThread:(dispatch_block_t)block {
+    if (CSMain.sharedInstance.running) {
+        [CSMain.sharedInstance syncWith:block];
+    } else {
+        block();
+    }
+}
+
 - (instancetype)initWithHost:(NSString *)host port:(NSString *)port {
     if (self = [super init]) {
-        self.spiceSession = spice_session_new();
-        self.host = host;
-        self.port = port;
-        [self finishInit];
+        [self runOnSpiceThread:^{
+            self.spiceSession = spice_session_new();
+            self.host = host;
+            self.port = port;
+            [self finishInit];
+        }];
     }
     return self;
 }
 
 - (instancetype)initWithHost:(NSString *)host tlsPort:(NSString *)tlsPort serverPublicKey:(NSData *)serverPublicKey {
-    gchar *channels[] = { "all", NULL };
-
     if (self = [super init]) {
-        self.spiceSession = spice_session_new();
-        self.isTLSOnly = YES;
-        self.host = host;
-        self.port = tlsPort;
-        self.tlsServerPublicKey = serverPublicKey;
-        g_object_set(self.spiceSession, "secure-channels", channels, NULL);
-        [self finishInit];
+        [self runOnSpiceThread:^{
+            gchar *channels[] = { "all", NULL };
+
+            self.spiceSession = spice_session_new();
+            self.isTLSOnly = YES;
+            self.host = host;
+            self.port = tlsPort;
+            self.tlsServerPublicKey = serverPublicKey;
+            g_object_set(self.spiceSession, "secure-channels", channels, NULL);
+            [self finishInit];
+        }];
     }
     return self;
 }
 
 - (instancetype)initWithUnixSocketFile:(NSURL *)socketFile {
     if (self = [super init]) {
-        self.spiceSession = spice_session_new();
-        self.unixSocketURL = socketFile;
-        [self finishInit];
+        [self runOnSpiceThread:^{
+            self.spiceSession = spice_session_new();
+            self.unixSocketURL = socketFile;
+            [self finishInit];
+        }];
     }
     return self;
 }
 
 - (BOOL)connect {
-    return spice_session_connect(self.spiceSession);
+    __block BOOL ret;
+    [self runOnSpiceThread:^{
+        ret = spice_session_connect(self.spiceSession);
+    }];
+    return ret;
 }
 
 - (void)disconnect {
